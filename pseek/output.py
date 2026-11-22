@@ -153,7 +153,7 @@ def echo(results: dict, config):
                     # Print file path
                     if data.virtual_path:
                         separator = click.style("::", fg="yellow")
-                        click.echo(
+                        print(
                             separator.join(
                                 [
                                     click.style(data.path, fg="cyan"),
@@ -174,7 +174,7 @@ def echo(results: dict, config):
                                 )
                         )
                     else:
-                        click.echo(
+                        print(
                             click.style(data.path.string, fg="cyan") + \
                                 create_details(
                                     data.path,
@@ -186,6 +186,9 @@ def echo(results: dict, config):
                                     )
                                 )
                         )
+
+                    if config.paths_only:
+                        continue
 
                     counter = 0
                     for group in data.groups:

@@ -1,10 +1,10 @@
 [build-system]
-requires = ["maturin>=1.0,<2.0"]
+requires = ["maturin>=1.9.4,<2.0"]
 build-backend = "maturin"
 
 [project]
 name = "pseek"
-version = "3.8.0"
+version = "3.8.1"
 description = "Pseek is a Python CLI toolkit to search files, folders, and text"
 readme = "README.md"
 license = "MIT"
@@ -18,7 +18,7 @@ dependencies = [
     "lark>=1.2,<2",
     "py7zr>=1.0.0,<2",
     "rarfile>=4.2,<5",
-    "rapidfuzz>=3.13.0,<4"
+    "rapidfuzz>=3.13.0,<4",
 ]
 keywords = [
     "search",

@@ -1138,7 +1138,7 @@ pseek query --details=all
 - Modification and access times may be unavailable for some archive entries, depending on the archive format and the metadata stored in it.
 - Access times may be inaccurate or outdated depending on filesystem settings, such as `relatime`, `noatime`, or `nodiratime`.
 - Symbolic link targets do not have a filesystem traversal depth in the same way as their original paths, so their depth may be unavailable.
-- Match counts may be `0` when match positions are not calculated, such as with `--path-only` or fuzzy search.
+- Match counts may be `0` when match positions are not calculated, such as fuzzy search.
 - Unavailable or inapplicable values are displayed as `—`.
 
 ## Requirements

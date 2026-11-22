@@ -252,7 +252,13 @@ def search_archive_content(
         for num, line in enumerate(decoded_content.splitlines(), 1):
             matched = pattern is None or pattern.evaluate(line)
 
-            if config.paths_only and matched:
+            if (
+                config.paths_only and matched
+                and not (
+                    'matches' in config.details
+                    or 'matches' in config.sortby
+                )
+            ):
                 add_result(
                     matches,
                     result_queue,
@@ -331,7 +337,13 @@ def search_content(config, matches: dict, pattern, binary_pattern,
                 matched = pattern is None or pattern.evaluate(line_decoded)
 
                 # Avoid searching through the entire file content if the paths-only flag is True
-                if config.paths_only and matched:
+                if (
+                    config.paths_only and matched
+                    and not (
+                        'matches' in config.details
+                        or 'matches' in config.sortby
+                    )
+                ):
                     add_result(
                         matches,
                         result_queue,
