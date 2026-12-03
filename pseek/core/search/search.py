@@ -8,7 +8,7 @@ from ..archive import (
     extract_names_from_archive,
     extract_text_from_archive,
 )
-from ..parser import find_matches
+from ..parser import EvalContext, find_matches
 
 
 def search_paths_inside_archive(
@@ -23,7 +23,7 @@ def search_paths_inside_archive(
     for virtual_path, name in extract_names_from_archive(p, config):
         if config.stats:
             full_virtual_path = (p.string, *virtual_path, name.string)
-            
+
             if not name.is_dir and config.file:
                 add_metric(
                     metrics,
@@ -40,7 +40,7 @@ def search_paths_inside_archive(
                     full_virtual_path,
                     result_lock
                 )
-            
+
             # We cannot use "full_virtual_path[-1]" because it may be limited by --arc-depth
             # and may not enter the archive at all to scan inside it
             if len(full_virtual_path) >= 3 and get_path_suffix(full_virtual_path[-2]) in ARCHIVE_EXTS[:-3]:
@@ -58,11 +58,22 @@ def search_paths_inside_archive(
             None
         )
 
-        if arc_match_type and (pattern is None or pattern.evaluate(name.path)):
+        if pattern is None:
+            eval_context = None
+            matched = True
+        elif pattern.has_proximity:
+            eval_context = EvalContext(name.path)
+            matched = pattern.evaluate_with_context(eval_context)
+        else:
+            eval_context = None
+            matched = pattern.evaluate(name.path)
+
+        if arc_match_type and matched:
             name_matches = find_matches(
                 pattern,
                 name.path,
-                len(name.string)
+                eval_context,
+                len(name.string),
             )
 
             add_result(
@@ -89,12 +100,22 @@ def search_file_and_dir(config, matches: dict, pattern, p,
         None
     )
 
-    if match_type and (pattern is None or pattern.evaluate(p.path)):
-        # Find matched query in the name
+    if pattern is None:
+        eval_context = None
+        matched = True
+    elif pattern.has_proximity:
+        eval_context = EvalContext(p.path)
+        matched = pattern.evaluate_with_context(eval_context)
+    else:
+        eval_context = None
+        matched = pattern.evaluate(p.path)
+
+    if match_type and matched:
         name_matches = find_matches(
             pattern,
             p.path,
-            len(p.string)
+            eval_context,
+            len(p.string),
         )
 
         add_result(
@@ -115,7 +136,7 @@ def search_file_and_dir(config, matches: dict, pattern, p,
                 # Just to save accessed time before reading file.
                 # Depending on file system settings,
                 # reading a file may change st_atime_ns.
-                p.accessed
+                p.accessed  # noqa: B018
             except OSError:
                 return
 
@@ -241,7 +262,7 @@ def search_archive_content(
 
         if binary_pattern and not content_contains(content, binary_pattern):
             continue
-        
+
         # Try decoding byte data to UTF-8 text. Continue if decoding fails
         try:
             decoded_content = content.decode('utf-8')
@@ -250,7 +271,15 @@ def search_archive_content(
 
         collector = ContextCollector(config.context)
         for num, line in enumerate(decoded_content.splitlines(), 1):
-            matched = pattern is None or pattern.evaluate(line)
+            if pattern is None:
+                eval_context = None
+                matched = True
+            elif pattern.has_proximity:
+                eval_context = EvalContext(line)
+                matched = pattern.evaluate_with_context(eval_context)
+            else:
+                eval_context = None
+                matched = pattern.evaluate(line)
 
             if (
                 config.paths_only and matched
@@ -271,10 +300,17 @@ def search_archive_content(
                 )
                 break
 
+            if not any(config.context) and not matched:
+                continue
+
             line_instance = Line(num, line)
 
             if matched:
-                line_instance.matches = find_matches(pattern, line)
+                line_instance.matches = find_matches(
+                    pattern,
+                    line,
+                    eval_context,
+                )
 
             collector.process(line_instance, matched)
 
@@ -318,7 +354,10 @@ def search_content(config, matches: dict, pattern, binary_pattern,
         # Memory-map the file for efficient access
         with open(p.path, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
             head = mm[:8192]
-            if is_binary(head) or (binary_pattern and not content_contains(mm, binary_pattern)):
+            if is_binary(head) or (
+                binary_pattern
+                and not content_contains(mm, binary_pattern)
+            ):
                 return
 
             mm.seek(0)  # Move the cursor to the beginning of the file
@@ -334,11 +373,21 @@ def search_content(config, matches: dict, pattern, binary_pattern,
                     # Skip lines that can't be decoded
                     continue
 
-                matched = pattern is None or pattern.evaluate(line_decoded)
+                if pattern is None:
+                    eval_context = None
+                    matched = True
+                elif pattern.has_proximity:
+                    eval_context = EvalContext(line_decoded)
+                    matched = pattern.evaluate_with_context(eval_context)
+                else:
+                    eval_context = None
+                    matched = pattern.evaluate(line_decoded)
 
-                # Avoid searching through the entire file content if the paths-only flag is True
+                # Avoid searching through the entire file content
+                # if the paths-only flag is True.
                 if (
-                    config.paths_only and matched
+                    config.paths_only
+                    and matched
                     and not (
                         'matches' in config.details
                         or 'matches' in config.sortby
@@ -349,7 +398,7 @@ def search_content(config, matches: dict, pattern, binary_pattern,
                         result_queue,
                         'content',
                         ContentResult(path=p),
-                        result_lock
+                        result_lock,
                     )
                     return
 
@@ -359,7 +408,11 @@ def search_content(config, matches: dict, pattern, binary_pattern,
                 line_instance = Line(num, line_decoded)
 
                 if matched:
-                    line_instance.matches = find_matches(pattern, line_decoded)
+                    line_instance.matches = find_matches(
+                        pattern,
+                        line_decoded,
+                        eval_context,
+                    )
 
                 collector.process(line_instance, matched)
     except OSError:

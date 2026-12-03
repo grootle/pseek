@@ -21,7 +21,7 @@ def merge_matches(matches: list[tuple[int, int]]):
                 merged[-1][0],
                 max(merged[-1][1], end)
             )
-    
+
     return merged
 
 
@@ -217,7 +217,7 @@ def echo(results: dict, config):
                         print()
                 else:  # Print a file or directory match, including archive paths
                     matches = merge_matches(data.matches)
-                    
+
                     if data.virtual_path:  # Render archive results
                         separator = click.style("::", fg="yellow")
                         virtual_file_name = build_highlight(
@@ -239,37 +239,37 @@ def echo(results: dict, config):
 
 def echo_stats(config, results, metrics, elapsed_time=None):
     """Render stats in a specific format and color scheme for display in the terminal"""
-    
+
     INDENT = '  '
     click.secho('\nStatistics\n────────────────', fg='yellow')
 
     click.secho('Results', fg="cyan")
     if config.file:
         click.echo(INDENT + f'Files matched: {len(results["file"]):,}')
-    
+
     if config.directory:
         click.echo(INDENT + f'Directories matched: {len(results["directory"]):,}')
 
     if config.content:
         click.echo(INDENT + f'Files with matched content: {len(results["content"]):,}')
-        
+
         lines_matched = sum(len(group.matching_lines) for file in results["content"] for group in file.groups)
         matches = sum(
             len(line.matches)
             for file in results["content"]
             for group in file.groups for line in group.lines
         )
-        
+
         if lines_matched:
             click.echo(INDENT + f"Lines matched: {lines_matched:,}")
         if matches:
             click.echo(INDENT + f"Matches: {matches:,}")
-    
+
     click.secho('\nSearch', fg="cyan")
     if config.file or config.content:
         click.echo(INDENT + f"Files scanned: {len(metrics['files_scanned']):,}")
     if config.archive:
         click.echo(INDENT + f"Archives scanned: {len(metrics['archives_scanned']):,}")
     click.echo(INDENT + f"Directories scanned: {len(metrics['directories_scanned']):,}")
-    
+
     click.echo(click.style("\nSearch time: ", fg='magenta') + f'{elapsed_time:.6f}s')

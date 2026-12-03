@@ -6,53 +6,24 @@ Fast and powerful command-line search tool for finding files, directories, and t
 
 * [Features](#features)
 * [Installation](#installation)
-    * [Install from PyPI](#install-from-pypi-recommended)
-    * [Install from Source](#install-from-source)
 * [Basic Usage](#basic-usage)
 * [Command Options Table](#command-options)
 * [Specifying the Root Directory](#specifying-the-root-directory)
 * [Search Types](#search-types)
-    * [File Names](#search-file-names)
-    * [Directory Names](#search-directory-names)
-    * [File Contents](#search-file-contents)
-    * [All Types Simultaneously](#search-everywhere)
 * [Query Modes](#query-modes)
-    * [Case Sensitive](#case-sensitive-search)
-    * [Whole Word](#whole-word-search)
-    * [Regular Expression (Regex)](#regular-expression-search)
-    * [Fuzzy](#fuzzy-search)
-        * [Fuzzy Similarity Threshold](#fuzzy-similarity-threshold)
-    * [Full Path](#full-path)
-    * [Line](#line)
 * [Expression Queries](#expression-queries)
     * [Operators](#supported-operators)
-        * [AND](#and)
-        * [OR](#or)
-        * [NOT](#not)
-        * [PARENTHESES](#parentheses)
     * [Prefixes](#expression-prefixes)
-        * [Regex](#regex)
-        * [Case Sensitive](#case-sensitive)
-        * [Whole Word](#whole-word)
-        * [Fuzzy](#fuzzy)
-        * [Full Path](#full-path-1)
-        * [Line](#line-1)
-        * [Combined Prefixes](#combined-prefixes)
 * [Automatic Filtering](#automatic-filtering)
 * [Manual Filtering](#manual-filtering)
     * [Globs](#globs)
     * [Extension](#extension-filters)
     * [Path](#path-filters)
-        * [Include](#include-paths)
-        * [Exclude](#exclude-paths)
     * [Regex Path](#regex-path-filters)
-        * [Include](#include)
-        * [Exclude](#exclude)
     * [Size](#size-filtering)
     * [Depth](#depth)
 * [Parallel Search](#parallel-search)
 * [Archive Search](#archive-search)
-    * [Nested Archives](#nested-archives)
 * [Archive Filters](#archive-filters)
     * [Depth](#archive-depth)
     * [Extension](#extension-filters-1)
@@ -65,9 +36,6 @@ Fast and powerful command-line search tool for finding files, directories, and t
     * [Context](#context)
     * [Timeout](#timeout)
     * [Statistics](#statistics)
-        * [Result Statistics](#result-statistics)
-        * [Search Statistics](#search-statistics)
-        * [Search time](#search-time)
     * [Sorting Results](#sorting-results)
     * [Details](#details)
 * [Requirements](#requirements)
@@ -942,7 +910,7 @@ If the search exceeds the limit, it will be terminated. Results found before the
 Display a summary of the search, including result counts, scanned paths, archive information, and search time.
 
 ```bash
-pseek config --archive --stats
+psk config --archive --stats
 ```
 
 Example output:
@@ -996,7 +964,7 @@ The `--sort` option sorts search results in ascending order. It supports multipl
 Use the option multiple times to specify the desired order of criteria:
 
 ```bash
-pseek --sort depth --sort modified
+psk --sort depth --sort modified
 ```
 
 Results are sorted by depth first. If two or more results have the same depth, their modification times are used as secondary criteria. The order in which criteria are specified determines their priority.
@@ -1006,7 +974,7 @@ By default, sorting is disabled (`none`). Without explicit sorting, results are 
 Use `--sort-rev` to reverse the sorting order (descending):
 
 ```bash
-pseek --sort size --sort modified --sort-rev
+psk --sort size --sort modified --sort-rev
 ```
 
 Missing values (`None`) are always placed at the end, regardless of the sorting direction.
@@ -1052,31 +1020,31 @@ Natural path sorting also provides the following features:
 Sort by path, then by modification time:
 
 ```bash
-pseek --sort path --sort modified
+psk --sort path --sort modified
 ```
 
 Sort by size in descending order:
 
 ```bash
-pseek --sort size --sort-rev
+psk --sort size --sort-rev
 ```
 
 Sort by depth, then by path, then by access time:
 
 ```bash
-pseek --sort depth --sort path --sort accessed
+psk --sort depth --sort path --sort accessed
 ```
 
 Use natural path sorting:
 
 ```bash
-pseek --sort natpath
+psk --sort natpath
 ```
 
 Use natural path sorting followed by descending modification time:
 
 ```bash
-pseek --sort natpath --sort modified --sort-rev
+psk --sort natpath --sort modified --sort-rev
 ```
 
 > **Note:** Access times depend on filesystem and operating system behavior. Filesystems may restrict or skip access-time updates through options such as `relatime`, `noatime`, or `nodiratime`. Consequently, access-time sorting may not always reflect the exact time of the most recent access. This behavior is determined by the filesystem, not by `pseek`.
@@ -1105,31 +1073,31 @@ Available fields:
 Display all metadata fields:
 
 ```bash
-pseek query --details
+psk query --details
 ```
 
 Display only file sizes:
 
 ```bash
-pseek query --details size
+psk query --details size
 ```
 
 Display file sizes and modification times:
 
 ```bash
-pseek query --details size --details modified
+psk query --details size --details modified
 ```
 
 Display selected fields using explicit assignment:
 
 ```bash
-pseek --details=size --details=accessed query
+psk --details=size --details=accessed query
 ```
 
 The special value `all` can also be used explicitly:
 
 ```bash
-pseek query --details=all
+psk query --details=all
 ```
 
 **Additional notes:**

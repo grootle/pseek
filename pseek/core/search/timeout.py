@@ -21,7 +21,7 @@ def search_worker(config, result_queue):
 
 def drain_results(result_queue, results, metrics):
     """Consume all messages currently available in the queue"""
-    
+
     # We use "while True" because we don't know how many messages are inside the Queue.
     # It may be empty or have 3 values in it or 5 values or more
     while True:
@@ -100,7 +100,7 @@ def search_with_timeout(config):
             drain_results(result_queue, results, metrics)
 
             return results, metrics, elapsed, True
-        
+
         # Give the worker some time to produce more results before checking again.
         # A short sleep also prevents the parent process from continuously
         # consuming CPU in this loop.

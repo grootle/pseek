@@ -51,16 +51,16 @@ def normalize_paths(base_path: Path, paths: tuple[str], param_hint: str, absolut
 
 def extract_size(size: str, param_hint: str) -> int:
     """Receive size with suffix, perform the validations, and convert it to bytes"""
-    
+
     size_suffix = size[-1:].lower()
     number_str = size[:-1]
-    
+
     if size_suffix not in SUFFIXES:
         raise BadParameter(
             f'Invalid size suffix: {size_suffix}',
             param_hint=f'--{param_hint}',
         )
-    
+
     try:
         number = float(number_str)
     except ValueError:
@@ -68,14 +68,14 @@ def extract_size(size: str, param_hint: str) -> int:
             f'Invalid size value: {number_str}',
             param_hint=f'--{param_hint}',
         )
-    
+
     # Avoid receiving values ​​like nan and inf
     if not isfinite(number) or number < 0:
         raise BadParameter(
             f'Invalid size value: {number_str}',
             param_hint=f'--{param_hint}',
         )
-    
+
     # Convert size to B
     return int(number * SUFFIXES[size_suffix])
 
@@ -101,13 +101,13 @@ def parse_range(data: str, extract_func, param_hint: str) -> tuple[int, int | fl
         return (minimum, 0 if param_hint == 'context' else float('inf'))
     elif ':' in data:
         min_str, max_str = data.split(':', 1)
-        
+
         if not min_str or not max_str:
             raise BadParameter(
                 f'Invalid range: {data}',
                 param_hint=f'--{param_hint}',
             )
-        
+
         minimum = extract_func(min_str, param_hint)
         maximum = extract_func(max_str, param_hint)
 
@@ -116,7 +116,7 @@ def parse_range(data: str, extract_func, param_hint: str) -> tuple[int, int | fl
                 'Minimum cannot be greater than maximum',
                 param_hint=f'--{param_hint}',
             )
-        
+
         return (minimum, maximum)
     else:
         exact = extract_func(data, param_hint)
@@ -174,7 +174,7 @@ class SearchConfig:
     sortby: tuple[str, ...]
     sort_rev: bool
     details: tuple[str, ...]
-    
+
     def __post_init__(self):
         """Post-initialization processing to normalize and validate inputs"""
         self.path = Path(self.path)
@@ -186,11 +186,11 @@ class SearchConfig:
                     f'Unable to resolve path: {self.path}',
                     param_hint='path',
                 )
-        
+
         # If no search type is specified, search in all types.
         if not any((self.file, self.directory, self.content)):
             self.file = self.directory = self.content = True
-        
+
         # Normalize extensions
         self.ext = set(self.ext)
         self.exclude_ext = (
@@ -204,21 +204,21 @@ class SearchConfig:
             if self.arc_exc_ext
             else set()
         )
-        
+
         # Normalize include and exclude paths
         self.include = normalize_paths(self.path, self.include, 'include', self.absolute_path)
         self.exclude = normalize_paths(self.path, self.exclude, 'exclude', self.absolute_path)
         self.arc_include = {Path(p) for p in self.arc_include}
         self.arc_exclude = {Path(p) for p in self.arc_exclude}
-        
+
         # Compile regex patterns
         self.re_include = compile_regex(self.re_include)
         self.re_exclude = compile_regex(self.re_exclude)
-        
+
         # Normalize sizes
         self.size = [parse_range(s, extract_size, 'size') for s in self.size]
         self.arc_size = [parse_range(s, extract_size, 'arc-size') for s in self.arc_size]
-        
+
         # Normalize depth
         # If depth isn't define, don't impose limit
         self.depth = [(0, float('inf'))] if not self.depth else [parse_range(d, extract_int, 'depth') for d in self.depth]
@@ -307,7 +307,7 @@ class SysPath:
         return self.atime_ns
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class SearchResult:
     path: str | SysPath
     virtual_path: list[str | SysPath] = field(
@@ -316,7 +316,7 @@ class SearchResult:
     )
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class FileDirResult(SearchResult):
     matches: list[tuple[int, int]] = field(
         default_factory=list,
@@ -331,13 +331,13 @@ class Line:
     matches: list[tuple[int, int]] = field(default_factory=list)
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class MatchGroup:
     lines: list[Line] = field(default_factory=list)
     matching_lines: set[int] = field(default_factory=set)
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class ContentResult(SearchResult):
     groups: list[MatchGroup] = field(
         default_factory=list,

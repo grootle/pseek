@@ -380,7 +380,7 @@ def extract_text_from_archive(file_path: SysPath, config, depth: int = -1,
                     head = file_data.read(8192)
                     if is_binary(head) and file_name.suffix not in ARCHIVE_EXTS:
                         continue
-                    
+
                     data = head + file_data.read()
                     if file_name.suffix in ARCHIVE_EXTS:
                         if any(new_depth < d[1] for d in config.arc_depth):
@@ -400,7 +400,7 @@ def extract_text_from_archive(file_path: SysPath, config, depth: int = -1,
                 for member in tf.getmembers():
                     if member.isdir():
                         continue
-                    
+
                     f = tf.extractfile(member)
                     if f is None:
                         continue
@@ -432,7 +432,7 @@ def extract_text_from_archive(file_path: SysPath, config, depth: int = -1,
 
                     if archive_should_skip(file_name, config):
                         continue
-                    
+
                     head = f.read(8192)
                     if is_binary(head) and file_name.suffix not in ARCHIVE_EXTS:
                         continue

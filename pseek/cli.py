@@ -212,7 +212,7 @@ def normalize_details(ctx, param, value):
     is_flag=False,
     flag_value='all',
     default=(),
-    metavar='[FIELD]',
+    metavar='FIELD',
     help='Show metadata next to result paths. '
          'If used without a value, all metadata fields are displayed. '
          'Available fields: size, modified, accessed, depth, matches. '
@@ -281,7 +281,7 @@ def search(**kwargs):
         start = time.perf_counter()
         results, metrics = seek(config)
         elapsed = time.perf_counter() - start
-        
+
         echo(results, config)
         if config.stats:
             echo_stats(config, results, metrics, elapsed)

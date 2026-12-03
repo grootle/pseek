@@ -1,5 +1,7 @@
 import json
 import re
+from bisect import bisect_left, bisect_right
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import click
@@ -8,11 +10,85 @@ from rapidfuzz import fuzz
 
 from ..utils import compile_regex
 
+WORD_PATTERN = re.compile(r'\w+', re.UNICODE)
+
+
+class WordIndex:
+    def __init__(self, text: str):
+        words = tuple(WORD_PATTERN.finditer(text))
+
+        self.starts = tuple(word.start() for word in words)
+        self.ends = tuple(word.end() for word in words)
+
+    def span_to_word_range(
+        self,
+        span: tuple[int, int]
+    ) -> tuple[int, int]:
+        """
+        Convert a character span to an inclusive word-index range.
+
+        Example:
+            text = "hello123world"
+            span = (5, 8)  # "123"
+            result = (0, 0)
+        """
+        start, end = span
+
+        # First word whose end is greater than span.start
+        first = bisect_right(self.ends, start)
+
+        # Last word whose start is less than span.end
+        last = bisect_left(self.starts, end) - 1
+
+        if first <= last:
+            return first, last
+
+        # The span contains no word character.
+        # For example chars such as ! . , - >.
+        # Treat it as a position between words.
+        anchor = bisect_right(self.ends, start)
+        return anchor, anchor
+
+
+@dataclass(slots=True)
+class EvalContext:
+    text: str | Path
+
+    _spans_cache: dict[
+        'TermNode',
+        tuple[tuple[int, int], ...]
+    ] = field(default_factory=dict)
+
+    _word_text: str | None = None
+    _word_index: WordIndex | None = None
+
+    def spans_for(
+        self,
+        term: 'TermNode'
+    ) -> tuple[tuple[int, int], ...]:
+        if term not in self._spans_cache:
+            self._spans_cache[term] = term.find_spans(self.text)
+
+        return self._spans_cache[term]
+
+    def word_index_for(self, text: str) -> WordIndex:
+        if self._word_index is None or self._word_text != text:
+            self._word_text = text
+            self._word_index = WordIndex(text)
+
+        return self._word_index
+
 
 class ExprNode:
     """Base class for expression tree nodes"""
+
+    has_proximity = False
+
     def evaluate(self, text: str) -> bool:
         raise NotImplementedError
+
+    def evaluate_with_context(self, context: EvalContext) -> bool:
+        return self.evaluate(context.text)
 
 
 class TermNode(ExprNode):
@@ -50,14 +126,17 @@ class TermNode(ExprNode):
 
             self.pattern = compile_regex(term, flags)  # Precompile the regex pattern for performance
 
-    def evaluate(self, text: str | Path) -> bool:
+    def get_text(self, text: str | Path) -> str:
         if isinstance(text, Path):
-            text = text.name if not self.full_path else str(text)
+            return str(text) if self.full_path else text.name
+        return text
 
-        # Fuzzy search mode
+    def evaluate(self, text: str | Path) -> bool:
+        text = self.get_text(text)
+
         text_cmp = text if self.case_sensitive else text.lower()
         term = self.raw_term if self.case_sensitive else self.term_lower
-        
+
         if not self.fuzzy:
             # Use substring search for more speed
             if not self.regex and not self.whole_word:
@@ -74,10 +153,17 @@ class TermNode(ExprNode):
             return score >= self.fuzzy_level
 
         if self.whole_word:
-            words = re.findall(r'\w+', text_cmp)
-            return any(fuzz.ratio(term, word) >= self.fuzzy_level for word in words)
+            return any(
+                fuzz.ratio(
+                    term,
+                    match.group() if self.case_sensitive
+                    else match.group().lower()
+                ) >= self.fuzzy_level
+                for match in WORD_PATTERN.finditer(text)
+            )
 
-        # Use the correct method depending on the len of str to increase accuracy and avoid illogical matching
+        # Use the correct method depending on the len of str
+        # to increase accuracy and avoid illogical matching.
         if len(text_cmp) > len(term):
             score = fuzz.partial_ratio(term, text_cmp)
         else:
@@ -109,34 +195,284 @@ class TermNode(ExprNode):
 
         return self.raw_term.encode('utf-8')
 
+    def find_spans(
+        self,
+        text: str | Path
+    ) -> tuple[tuple[int, int], ...]:
+        """Return all matching spans relative to the effective text"""
+
+        text = self.get_text(text)
+
+        if self.fuzzy:
+            # Whole-line fuzzy matching
+            if self.whole_line:
+                text_cmp = text if self.case_sensitive else text.lower()
+                term = self.raw_term if self.case_sensitive else self.term_lower
+
+                if fuzz.ratio(term, text_cmp) >= self.fuzzy_level:
+                    return ((0, len(text)),)
+
+                return ()
+
+            # Whole-word fuzzy matching
+            if self.whole_word:
+                term = (
+                    self.raw_term
+                    if self.case_sensitive
+                    else self.term_lower
+                )
+
+                return tuple(
+                    match.span()
+                    for match in WORD_PATTERN.finditer(text)
+                    if fuzz.ratio(
+                        term,
+                        match.group() if self.case_sensitive
+                        else match.group().lower()
+                    ) >= self.fuzzy_level
+                )
+
+            # Partial fuzzy search has no reliable spans
+            return ()
+
+        if self.whole_line:
+            match = self.pattern.fullmatch(text)
+            return (
+                (match.span(),)
+                if match and match.start() != match.end()
+                else ()
+            )
+
+        return tuple(
+            match.span()
+            for match in self.pattern.finditer(text)
+        )
+
 
 class NotNode(ExprNode):
     """Node representing logical NOT"""
+
     def __init__(self, child: ExprNode):
         self.child = child
+        self.has_proximity = child.has_proximity
 
     def evaluate(self, text: str) -> bool:
         return not self.child.evaluate(text)
 
+    def evaluate_with_context(self, context: EvalContext) -> bool:
+        return not self.child.evaluate_with_context(context)
+
 
 class AndNode(ExprNode):
     """Node representing logical AND"""
+
     def __init__(self, left: ExprNode, right: ExprNode):
         self.left = left
         self.right = right
+
+        self.has_proximity = (
+            left.has_proximity or right.has_proximity
+        )
 
     def evaluate(self, text: str) -> bool:
         return self.left.evaluate(text) and self.right.evaluate(text)
 
+    def evaluate_with_context(self, context: EvalContext) -> bool:
+        return (
+            self.left.evaluate_with_context(context)
+            and self.right.evaluate_with_context(context)
+        )
+
 
 class OrNode(ExprNode):
     """Node representing logical OR"""
+
     def __init__(self, left: ExprNode, right: ExprNode):
         self.left = left
         self.right = right
 
+        self.has_proximity = (
+            left.has_proximity or right.has_proximity
+        )
+
     def evaluate(self, text: str) -> bool:
         return self.left.evaluate(text) or self.right.evaluate(text)
+
+    def evaluate_with_context(self, context: EvalContext) -> bool:
+        return (
+            self.left.evaluate_with_context(context)
+            or self.right.evaluate_with_context(context)
+        )
+
+
+class ProximityNode(ExprNode):
+    has_proximity = True
+
+    def __init__(
+        self,
+        left: TermNode,
+        right: TermNode,
+        min_words: int,
+        max_words: int | None,
+    ):
+        self.left = left
+        self.right = right
+        self.min_words = min_words
+        self.max_words = max_words
+
+    def evaluate(self, text: str | Path) -> bool:
+        return self.evaluate_with_context(EvalContext(text))
+
+    def evaluate_with_context(self, context: EvalContext) -> bool:
+        left_text = self.left.get_text(context.text)
+        right_text = self.right.get_text(context.text)
+
+        # Both operands must refer to the same text.
+        if left_text != right_text:
+            raise ValueError(
+                'NEAR/BEFORE operands must use the same text representation.'
+            )
+
+        # Calculate spans only once and cache them.
+        left_spans = context.spans_for(self.left)
+        right_spans = context.spans_for(self.right)
+
+        if not left_spans or not right_spans:
+            return False
+
+        word_index = context.word_index_for(left_text)
+
+        left_ranges = tuple(
+            word_index.span_to_word_range(span)
+            for span in left_spans
+        )
+
+        right_ranges = tuple(
+            word_index.span_to_word_range(span)
+            for span in right_spans
+        )
+
+        return self.check_distance(
+            left_spans,
+            right_spans,
+            left_ranges,
+            right_ranges,
+        )
+
+    def check_distance(
+        self,
+        left_spans,
+        right_spans,
+        left_ranges,
+        right_ranges,
+    ) -> bool:
+        raise NotImplementedError
+
+
+class NearNode(ProximityNode):
+    def check_distance(
+        self,
+        left_spans,
+        right_spans,
+        left_ranges,
+        right_ranges,
+    ) -> bool:
+        if not left_ranges or not right_ranges:
+            return False
+
+        right_starts = [start for start, _ in right_ranges]
+        right_ends = [end for _, end in right_ranges]
+
+        for left_start, left_end in left_ranges:
+            # 1. Overlapping word ranges -> distance 0
+            if self.min_words == 0:
+                index = bisect_left(right_ends, left_start)
+
+                if (
+                    index < len(right_ranges)
+                    and right_starts[index] <= left_end
+                ):
+                    return True
+
+            # 2. Right match is after left match
+            lower = left_end + self.min_words
+            index = bisect_left(right_starts, lower)
+
+            if index < len(right_ranges) and (
+                self.max_words is None
+                or right_starts[index] <= left_end + self.max_words
+            ):
+                return True
+
+            # 3. Right match is before left match
+            upper = left_start - self.min_words
+
+            if self.max_words is None:
+                index = bisect_right(right_ends, upper) - 1
+
+                if index >= 0:
+                    return True
+            else:
+                lower = left_start - self.max_words
+                index = bisect_left(right_ends, lower)
+
+                if (
+                    index < len(right_ranges)
+                    and right_ends[index] <= upper
+                ):
+                    return True
+
+        return False
+
+
+class BeforeNode(ProximityNode):
+    def check_distance(
+        self,
+        left_spans,
+        right_spans,
+        left_ranges,
+        right_ranges,
+    ) -> bool:
+        if not left_spans or not right_spans:
+            return False
+
+        right_char_starts = [start for start, _ in right_spans]
+        right_word_starts = [start for start, _ in right_ranges]
+
+        for (_, left_end), (_, left_last_word) in zip(
+            left_spans, left_ranges
+        ):
+            # Only consider right matches that start after
+            # the left match has finished.
+            after_index = bisect_left(
+                right_char_starts,
+                left_end
+            )
+
+            if after_index == len(right_spans):
+                continue
+
+            # Minimum allowed word position
+            lower = left_last_word + self.min_words
+
+            index = bisect_left(
+                right_word_starts,
+                lower,
+                lo=after_index
+            )
+
+            if index >= len(right_spans):
+                continue
+
+            # Check maximum allowed distance
+            if (
+                self.max_words is None
+                or right_word_starts[index]
+                <= left_last_word + self.max_words
+            ):
+                return True
+
+        return False
 
 
 # Lark grammar for parsing logical expressions
@@ -146,17 +482,29 @@ query_grammar = r"""
 ?expr: or_expr
 
 ?or_expr: and_expr
-        | or_expr "or" and_expr     -> or_expr
+        | or_expr OR and_expr -> or_expr
 
 ?and_expr: not_expr
-         | and_expr "and" not_expr  -> and_expr
+         | and_expr AND not_expr -> and_expr
 
-?not_expr: "not" not_expr           -> not_expr
-         | term
+?not_expr: NOT not_expr -> not_expr
+         | proximity_expr
 
-?term: PREFIXED_STRING          -> prefixed_string
-     | ESCAPED_STRING           -> string
+?proximity_expr: term NEAR_OP term   -> near_expr
+               | term BEFORE_OP term -> before_expr
+               | term
+
+?term: PREFIXED_STRING -> prefixed_string
+     | ESCAPED_STRING  -> string
      | "(" expr ")"
+
+AND.3: /(?i:and)(?![A-Za-z0-9_])/
+OR.3: /(?i:or)(?![A-Za-z0-9_])/
+NOT.3: /(?i:not)(?![A-Za-z0-9_])/
+
+NEAR_OP.3: /(?i:near)\/(?:\d+:\d*|:\d+|\d+)(?![A-Za-z0-9_])/
+
+BEFORE_OP.3: /(?i:before)(?:\/(?:\d+:\d*|:\d+|\d+))?(?![A-Za-z0-9_\/])/
 
 PREFIXED_STRING: /[rcwfpl]+"([^"\\]|\\.)*"/
 
@@ -181,8 +529,45 @@ def decode_expr_string(token: str, regex: bool = False) -> str:
     return token[1:-1]
 
 
+def parse_proximity_operator(
+    operator: str,
+) -> tuple[str, int, int | None]:
+    name, separator, spec = operator.partition('/')
+    kind = name.lower()
+
+    if not separator:
+        if kind == 'before':
+            return kind, 0, None
+
+        raise ValueError(
+            'NEAR requires an explicit distance, e.g. NEAR/3.'
+        )
+
+    if ':' not in spec:
+        # Exact distance: BEFORE/3
+        distance = int(spec)
+        return kind, distance, distance
+
+    lower, upper = spec.split(':', 1)
+
+    # BEFORE/:3 -> min=0, max=3
+    min_words = int(lower) if lower else 0
+
+    # BEFORE/3: -> min=3, max=None
+    max_words = int(upper) if upper else None
+
+    if max_words is not None and max_words < min_words:
+        raise ValueError(
+            f'Invalid proximity range: {operator}. '
+            'Maximum distance cannot be smaller than minimum distance.'
+        )
+
+    return kind, min_words, max_words
+
+
 class TreeToExpr(Transformer):
     """Transform parsed tree into expression tree (ExprNode subclasses)"""
+
     def __init__(self, fuzzy_level):
         super().__init__()
         self.fuzzy_level = fuzzy_level
@@ -213,7 +598,10 @@ class TreeToExpr(Transformer):
         if 'r' in prefix and 'f' in prefix:
             raise ValueError('Regex and fuzzy prefixes cannot be combined.')
         if 'r' in prefix and 'w' in prefix:
-            raise ValueError('Regex and whole-word prefixes cannot be combined. To use whole-word matching in regex, use \\b: r"\\btext\\b"')
+            raise ValueError(
+                'Regex and whole-word prefixes cannot be combined. '
+                'To use whole-word matching in regex, use \\b: r"\\btext\\b"'
+            )
 
         quoted = text[quote_index:]
 
@@ -231,14 +619,61 @@ class TreeToExpr(Transformer):
             whole_line='l' in prefix
         )
 
+    def _make_proximity(self, args, expected_kind: str):
+        left = args[0]
+        operator = str(args[1])
+        right = args[-1]
+
+        # TODO: Support complex terms such as: ("foo" and "bar") before "baz".
+        # Proximity operands must be simple terms.
+        if not isinstance(left, TermNode) or not isinstance(right, TermNode):
+            raise ValueError(  # noqa: TRY004
+                'NEAR and BEFORE operands must be individual search terms. '
+                'Logical expressions cannot be used as proximity operands.'
+            )
+
+        kind, min_words, max_words = parse_proximity_operator(operator)
+
+        if kind != expected_kind:
+            raise ValueError(f'Invalid operator: {operator}')
+
+        for term in (left, right):
+            if term.fuzzy and not term.whole_word:
+                raise ValueError(
+                    'Fuzzy terms used with NEAR or BEFORE '
+                    "must use the whole-word prefix 'w'."
+                )
+
+            # A whole-line match does not have a useful local position
+            # for proximity calculations.
+            if term.whole_line:
+                raise ValueError(
+                    'Whole-line terms cannot be used with NEAR or BEFORE.'
+                )
+
+        node_class = NearNode if kind == 'near' else BeforeNode
+
+        return node_class(
+            left,
+            right,
+            min_words,
+            max_words,
+        )
+
+    def near_expr(self, args):
+        return self._make_proximity(args, 'near')
+
+    def before_expr(self, args):
+        return self._make_proximity(args, 'before')
+
     def and_expr(self, args):
-        return AndNode(args[0], args[1])
+        return AndNode(args[0], args[-1])
 
     def or_expr(self, args):
-        return OrNode(args[0], args[1])
+        return OrNode(args[0], args[-1])
 
     def not_expr(self, args):
-        return NotNode(args[0])
+        return NotNode(args[-1])
 
 
 def parse_query_expression(config) -> ExprNode | None:
@@ -266,64 +701,41 @@ def parse_query_expression(config) -> ExprNode | None:
     try:
         tree = QUERY_PARSER.parse(config.query)
         return TreeToExpr(config.fuzzy_level).transform(tree)
-    except Exception as e:
-        click.echo(click.style("Query parser error:\n\n", fg='red') + str(e))
+    except Exception as e:  # noqa: BLE001
+        click.echo(click.style('Query parser error:\n\n', fg='red') + str(e))
         raise click.exceptions.Exit(1)
 
 
-def find_term_matches(node: TermNode, text: str | Path, num: int) -> list[tuple[int, int]]:
+def find_term_matches(
+    node: TermNode,
+    text: str | Path,
+    offset: int,
+    context: EvalContext | None = None,
+) -> list[tuple[int, int]]:
     """Find matching spans for a single term"""
+
     if isinstance(text, Path):
-        text = text.name if not node.full_path else str(text)
+        text = node.get_text(text)
         # Calculate number of chars that come before name of file or dir
-        num -= len(text)
+        offset -= len(text)
 
-    if node.fuzzy:
-        # Fuzzy partial matching currently has no span extraction
-        if not node.whole_word and not node.whole_line:
-            return []
-
-        text_cmp = (
-            text if node.case_sensitive
-            else text.lower()
-        )
-        term = (
-            node.raw_term if node.case_sensitive
-            else node.term_lower
-        )
-
-        if node.whole_line:
-            if fuzz.ratio(term, text_cmp) >= node.fuzzy_level:
-                return [(num, len(text) + num)]
-            return []
-
-        matches = []
-
-        for match in re.finditer(r'\w+', text_cmp):
-            word = match.group()
-
-            if fuzz.ratio(term, word) >= node.fuzzy_level:
-                matches.append((
-                    match.start() + num,
-                    match.end() + num
-                ))
-
-        return matches
-
-    if node.whole_line and node.pattern.fullmatch(text) is not None:
-        return [(num, len(text) + num)]
+    if context is not None:
+        spans = context.spans_for(node)
+    else:
+        spans = node.find_spans(text)
 
     return [
-        (match.start() + num, match.end() + num)
-        for match in node.pattern.finditer(text)
+        (start + offset, end + offset)
+        for start, end in spans
     ]
 
 
 def evaluate_with_matches(
     node: ExprNode,
     text: str | Path,
-    num: int,
-    positive: bool = True
+    offset: int,
+    context: EvalContext | None = None,
+    positive: bool = True,
 ) -> tuple[bool, list[tuple[int, int]]]:
     """
     Evaluate an expression and collect spans from successful positive branches
@@ -331,7 +743,7 @@ def evaluate_with_matches(
     Args:
         node: Expression tree node
         text: Text to search
-        num: Offset added to returned match positions,
+        offset: Offset added to returned match positions,
             because when name is combined with parent path,
             matches values change
         positive: Whether the current expression is evaluated
@@ -352,14 +764,44 @@ def evaluate_with_matches(
         if not matched:
             return False, []
 
-        return True, find_term_matches(node, text, num)
+        return True, find_term_matches(
+            node,
+            text,
+            offset,
+            context,
+        )
+
+    if isinstance(node, ProximityNode):
+        if context is None:
+            raise RuntimeError(
+                'Proximity evaluation requires an EvalContext.'
+            )
+
+        matched = node.evaluate_with_context(context)
+
+        if not positive:
+            return not matched, []
+
+        if not matched:
+            return False, []
+
+        left_matches = find_term_matches(
+            node.left, text, offset, context
+        )
+
+        right_matches = find_term_matches(
+            node.right, text, offset, context
+        )
+
+        return True, left_matches + right_matches
 
     if isinstance(node, NotNode):
         # NOT reverses the polarity of its child
         return evaluate_with_matches(
             node.child,
             text,
-            num,
+            offset,
+            context,
             not positive,
         )
 
@@ -376,8 +818,9 @@ def evaluate_with_matches(
         left_matched, left_matches = evaluate_with_matches(
             node.left,
             text,
-            num,
-            positive
+            offset,
+            context,
+            positive,
         )
 
         if effective_and:
@@ -388,8 +831,9 @@ def evaluate_with_matches(
             right_matched, right_matches = evaluate_with_matches(
                 node.right,
                 text,
-                num,
-                positive
+                offset,
+                context,
+                positive,
             )
 
             if not right_matched:
@@ -397,13 +841,14 @@ def evaluate_with_matches(
 
             return True, left_matches + right_matches
 
-        # OR: evaluate both branches so that matches from
-        # every successful branch can be collected
+        # OR: evaluate both branches to collect all
+        # successful matches.
         right_matched, right_matches = evaluate_with_matches(
             node.right,
             text,
-            num,
-            positive
+            offset,
+            context,
+            positive,
         )
 
         matched = left_matched or right_matched
@@ -424,12 +869,23 @@ def evaluate_with_matches(
     raise TypeError(f'Unsupported expression node: {type(node).__name__}')
 
 
-def find_matches(expr: ExprNode, text: str | Path, num: int = 0) -> list[tuple[int, int]]:
+def find_matches(
+    expr: ExprNode,
+    text: str | Path,
+    context: EvalContext | None = None,
+    offset: int = 0,
+) -> list[tuple[int, int]]:
     """Find spans that contribute to a successful expression"""
 
     if expr is None:
         return []
 
-    matched, matches = evaluate_with_matches(expr, text, num)
+    matched, matches = evaluate_with_matches(
+        expr,
+        text,
+        offset,
+        context,
+    )
+
     # Remove duplicate ranges
     return list(dict.fromkeys(matches)) if matched else []

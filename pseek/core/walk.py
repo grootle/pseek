@@ -173,8 +173,11 @@ def walk_logic(path: Path, config, depth: int, matcher, ancestors: set):
 
 # TODO: Make traversal parallel just like seek func
 def walk(config):
-    """Include paths define traversal roots, avoiding unnecessary traversal 
-    of unrelated parts of the tree"""
+    """
+    Include paths define traversal roots, avoiding unnecessary traversal
+    of unrelated parts of the tree
+    """
+
     roots = config.include or {config.path}
     needs_matcher = needs_ignore_matcher(config)
 
