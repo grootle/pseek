@@ -426,6 +426,104 @@ psk '("foo" or "bar") and not "baz"' --expr
 
 Used for grouping expressions.
 
+#### Proximity Operators: `NEAR` and `BEFORE`
+
+`NEAR` and `BEFORE` allow you to find two search terms based on their distance and relative order within the same line.
+
+Unlike `AND`, which only requires both terms to appear somewhere in the line, proximity operators let you control how close the terms must be.
+
+**NEAR**
+
+`NEAR` matches two terms regardless of their order, provided their distance falls within the specified range.
+
+```bash
+psk '"foo" near/3 "bar"' --expr
+```
+
+The terms must be exactly 3 words apart. Either term can appear first.
+
+**BEFORE**
+
+`BEFORE` requires the left-hand term to appear before the right-hand term.
+
+```bash
+psk '"foo" before/3 "bar"' --expr
+```
+
+The terms must appear in the specified order and be exactly 3 words apart.
+
+Using `BEFORE` without a distance constraint is also supported:
+
+```bash
+psk '"foo" before "bar"' --expr
+```
+
+This matches whenever `foo` appears before `bar`, regardless of the distance between them.
+
+**Distance Syntax**
+
+Both operators support the following distance formats:
+
+| Syntax | Meaning |
+|---|---|
+| `NEAR/3` | Exactly 3 words apart |
+| `NEAR/3:` | At least 3 words apart |
+| `NEAR/:3` | At most 3 words apart |
+| `NEAR/2:5` | Between 2 and 5 words apart (inclusive) |
+| `BEFORE/3` | Exactly 3 words apart, in order |
+| `BEFORE/3:` | At least 3 words apart, in order |
+| `BEFORE/:3` | At most 3 words apart, in order |
+| `BEFORE/2:5` | Between 2 and 5 words apart, in order |
+| `BEFORE` | In order, with no distance limit |
+
+`NEAR` requires an explicit distance specification. `BEFORE` can be used with or without one.
+
+**How Word Distance Is Calculated**
+
+Distance is based on word positions, not character counts.
+
+- Terms matching within the same word have a distance of `0`.
+- Terms matching in adjacent words have a distance of `1`.
+- One intervening word results in a distance of `2`.
+
+For example:
+
+```text
+alpha beta
+```
+
+The distance between `alpha` and `beta` is `1`.
+
+```text
+alpha x beta
+```
+
+The distance between `alpha` and `beta` is `2`.
+
+Partial matches are also supported. A term does not need to match an entire word to participate in a proximity match.
+
+For example, in: `hello123world`
+
+The terms `"123"` and `"world"` have a distance of `0`, because both occur within the same word.
+
+**Combining with Other Operators**
+
+`NEAR` and `BEFORE` can be combined with `AND`, `OR`, and `NOT`, as well as parentheses.
+
+```bash
+psk '"error" near/3 "timeout" and "connection"' --expr
+```
+
+```bash
+psk '("failed" before/2 "authentication") or "access denied"' --expr
+```
+
+```bash
+psk 'not "warning" near/5 "deprecated"' --expr
+```
+
+> **Note:** Fuzzy matching is supported only when combined with whole-word matching (`f` and `w` prefixes): `fw"conection" near/3 "timeout"`. Fuzzy substring matching and whole-line matching are not supported with `NEAR` and `BEFORE`. Each operand must be an individual search term rather than a compound logical expression.
+
 ### Expression Prefixes
 
 Each term can have its own search mode.

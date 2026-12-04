@@ -1,7 +1,6 @@
 import json
 import re
 from bisect import bisect_left, bisect_right
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import click
@@ -20,47 +19,62 @@ class WordIndex:
         self.starts = tuple(word.start() for word in words)
         self.ends = tuple(word.end() for word in words)
 
+        self._ranges_cache = {}
+
     def span_to_word_range(
         self,
-        span: tuple[int, int]
-    ) -> tuple[int, int]:
+        term: 'TermNode',
+        spans: tuple[tuple[int, int], ...]
+    ) -> tuple[tuple[int, int], ...]:
         """
-        Convert a character span to an inclusive word-index range.
+        Convert character spans to inclusive word-index ranges.
 
         Example:
             text = "hello123world"
             span = (5, 8)  # "123"
             result = (0, 0)
         """
-        start, end = span
 
-        # First word whose end is greater than span.start
-        first = bisect_right(self.ends, start)
+        if term not in self._ranges_cache:
+            ranges = []
 
-        # Last word whose start is less than span.end
-        last = bisect_left(self.starts, end) - 1
+            for span in spans:
+                start, end = span
+    
+                # First word whose end is greater than span.start
+                first = bisect_right(self.ends, start)
+    
+                # Last word whose start is less than span.end
+                last = bisect_left(self.starts, end) - 1
+    
+                if first <= last:
+                    ranges.append((first, last))
+                    continue
+    
+                # The span contains no word character.
+                # For example chars such as ! . , - >.
+                # Treat it as a position between words.
+                anchor = bisect_right(self.ends, start)
+                ranges.append((anchor, anchor))
 
-        if first <= last:
-            return first, last
+            self._ranges_cache[term] = tuple(ranges)
 
-        # The span contains no word character.
-        # For example chars such as ! . , - >.
-        # Treat it as a position between words.
-        anchor = bisect_right(self.ends, start)
-        return anchor, anchor
+        return self._ranges_cache[term]
 
 
-@dataclass(slots=True)
 class EvalContext:
-    text: str | Path
+    def __init__(self, text: str | Path):
+        self.text = text
 
-    _spans_cache: dict[
-        'TermNode',
-        tuple[tuple[int, int], ...]
-    ] = field(default_factory=dict)
+        self._spans_cache: dict[
+            TermNode,
+            tuple[tuple[int, int], ...]
+        ] = {}
 
-    _word_text: str | None = None
-    _word_index: WordIndex | None = None
+        self._proximity_spans_cache = {}
+
+        self._word_index: str | None = None
+        self._word_text: WordIndex | None = None
 
     def spans_for(
         self,
@@ -77,6 +91,102 @@ class EvalContext:
             self._word_index = WordIndex(text)
 
         return self._word_index
+
+    def proximity_spans(
+        self,
+        node: 'ProximityNode',
+    ) -> tuple[
+        tuple[tuple[int, int], ...],
+        tuple[tuple[int, int], ...],
+    ]:
+        """
+        Time Complexity: O(L * R)
+
+        - L: Number of matches on the left
+        - R: Number of matches on the right
+        """
+
+        if node in self._proximity_spans_cache:
+            return self._proximity_spans_cache[node]
+
+        left_text = node.left.get_text(self.text)
+        right_text = node.right.get_text(self.text)
+
+        # Both operands must refer to the same text.
+        if left_text != right_text:
+            raise ValueError(
+                'NEAR/BEFORE operands must use the same text representation.'
+            )
+
+        # Calculate spans only once and cache them.
+        left_spans = self.spans_for(node.left)
+        right_spans = self.spans_for(node.right)
+
+        if not left_spans or not right_spans:
+            result = ((), ())
+            self._proximity_spans_cache[node] = result
+            return result
+
+        word_index = self.word_index_for(left_text)
+
+        left_ranges = word_index.span_to_word_range(
+            node.left,
+            left_spans,
+        )
+
+        right_ranges = word_index.span_to_word_range(
+            node.right,
+            right_spans,
+        )
+
+        left_used = set()
+        right_used = set()
+
+        for i, (left_span, left_range) in enumerate(
+            zip(left_spans, left_ranges)
+        ):
+            for j, (right_span, right_range) in enumerate(
+                zip(right_spans, right_ranges)
+            ):
+                # BEFORE requires actual character ordering.
+                if (
+                    isinstance(node, BeforeNode)
+                    and left_span[1] > right_span[0]
+                ):
+                    continue
+
+                # Calculate distance between word ranges.
+                a_start, a_end = left_range
+                b_start, b_end = right_range
+
+                if a_end < b_start:
+                    distance = b_start - a_end
+                elif b_end < a_start:
+                    distance = a_start - b_end
+                else:
+                    distance = 0
+
+                if distance < node.min_words:
+                    continue
+
+                if (
+                    node.max_words is not None
+                    and distance > node.max_words
+                ):
+                    continue
+
+                # This pair satisfies the proximity condition.
+                left_used.add(i)
+                right_used.add(j)
+
+        result = (
+            tuple(left_spans[i] for i in sorted(left_used)),
+            tuple(right_spans[j] for j in sorted(right_used)),
+        )
+
+        self._proximity_spans_cache[node] = result
+
+        return result
 
 
 class ExprNode:
@@ -324,6 +434,13 @@ class ProximityNode(ExprNode):
         return self.evaluate_with_context(EvalContext(text))
 
     def evaluate_with_context(self, context: EvalContext) -> bool:
+        """
+        Time Complexity: Almost O(L log R)
+
+        - L: Number of matches on the left
+        - R: Number of matches on the right
+        """
+
         left_text = self.left.get_text(context.text)
         right_text = self.right.get_text(context.text)
 
@@ -342,14 +459,14 @@ class ProximityNode(ExprNode):
 
         word_index = context.word_index_for(left_text)
 
-        left_ranges = tuple(
-            word_index.span_to_word_range(span)
-            for span in left_spans
+        left_ranges = word_index.span_to_word_range(
+            self.left,
+            left_spans,
         )
 
-        right_ranges = tuple(
-            word_index.span_to_word_range(span)
-            for span in right_spans
+        right_ranges = word_index.span_to_word_range(
+            self.right,
+            right_spans,
         )
 
         return self.check_distance(
@@ -624,7 +741,7 @@ class TreeToExpr(Transformer):
         operator = str(args[1])
         right = args[-1]
 
-        # TODO: Support complex terms such as: ("foo" and "bar") before "baz".
+        # TODO: Support logical expressions such as: ("foo" and "bar") before "baz".
         # Proximity operands must be simple terms.
         if not isinstance(left, TermNode) or not isinstance(right, TermNode):
             raise ValueError(  # noqa: TRY004
@@ -711,6 +828,7 @@ def find_term_matches(
     text: str | Path,
     offset: int,
     context: EvalContext | None = None,
+    spans_override: tuple[tuple[int, int], ...] | None = None,
 ) -> list[tuple[int, int]]:
     """Find matching spans for a single term"""
 
@@ -719,7 +837,9 @@ def find_term_matches(
         # Calculate number of chars that come before name of file or dir
         offset -= len(text)
 
-    if context is not None:
+    if spans_override is not None:
+        spans = spans_override
+    elif context is not None:
         spans = context.spans_for(node)
     else:
         spans = node.find_spans(text)
@@ -777,7 +897,9 @@ def evaluate_with_matches(
                 'Proximity evaluation requires an EvalContext.'
             )
 
-        matched = node.evaluate_with_context(context)
+        left_spans, right_spans = context.proximity_spans(node)
+
+        matched = bool(left_spans and right_spans)
 
         if not positive:
             return not matched, []
@@ -786,11 +908,19 @@ def evaluate_with_matches(
             return False, []
 
         left_matches = find_term_matches(
-            node.left, text, offset, context
+            node.left,
+            text,
+            offset,
+            context,
+            spans_override=left_spans,
         )
 
         right_matches = find_term_matches(
-            node.right, text, offset, context
+            node.right,
+            text,
+            offset,
+            context,
+            spans_override=right_spans,
         )
 
         return True, left_matches + right_matches
