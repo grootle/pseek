@@ -40,17 +40,17 @@ class WordIndex:
 
             for span in spans:
                 start, end = span
-    
+
                 # First word whose end is greater than span.start
                 first = bisect_right(self.ends, start)
-    
+
                 # Last word whose start is less than span.end
                 last = bisect_left(self.starts, end) - 1
-    
+
                 if first <= last:
                     ranges.append((first, last))
                     continue
-    
+
                 # The span contains no word character.
                 # For example chars such as ! . , - >.
                 # Treat it as a position between words.

@@ -91,7 +91,7 @@ def search_paths_inside_archive(
 
 def search_file_and_dir(config, matches: dict, pattern, p,
                         metrics, result_queue, result_lock):
-    """Search files and folders on the system and within archive files"""
+    """Search files and folders on the system"""
 
     # Filter by requested path type first to avoid unnecessary pattern matching
     match_type = (
@@ -127,27 +127,6 @@ def search_file_and_dir(config, matches: dict, pattern, p,
                 matches=name_matches
             ),
             result_lock
-        )
-
-    # Search for files and directories name inside archive files if archive is active
-    if config.archive and p.suffix in ARCHIVE_EXTS[:-3]:
-        if 'accessed' in config.sortby or 'accessed' in config.details:
-            try:
-                # Just to save accessed time before reading file.
-                # Depending on file system settings,
-                # reading a file may change st_atime_ns.
-                p.accessed  # noqa: B018
-            except OSError:
-                return
-
-        search_paths_inside_archive(
-            p,
-            config,
-            pattern,
-            metrics,
-            result_queue,
-            result_lock,
-            matches
         )
 
 
@@ -331,23 +310,7 @@ def search_archive_content(
 
 def search_content(config, matches: dict, pattern, binary_pattern,
                    p, metrics, result_queue, result_lock):
-    """Search within the contents of system files and files inside archive files"""
-
-    # Search files content inside archives separately.
-    if config.archive and p.suffix in ARCHIVE_EXTS:
-        search_archive_content(
-            p,
-            config,
-            pattern,
-            binary_pattern,
-            metrics,
-            result_queue,
-            result_lock,
-            matches
-        )
-
-        # Skip next block to avoid searching the contents of archive files
-        return
+    """Search within the contents of system files"""
 
     collector = ContextCollector(config.context)
     try:

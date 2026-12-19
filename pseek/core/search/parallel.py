@@ -8,7 +8,12 @@ from ...utils import add_metric
 from ..archive import ARCHIVE_EXTS
 from ..parser import TermNode, parse_query_expression
 from ..walk import walk
-from .search import search_content, search_file_and_dir
+from .search import (
+    search_archive_content,
+    search_content,
+    search_file_and_dir,
+    search_paths_inside_archive,
+)
 
 
 def should_skip(config, is_dir: bool, file_ext: str, p_size: int | None) -> bool:
@@ -87,7 +92,7 @@ def process_candidate(item, config, pattern, binary_pattern,
                 result_lock
             )
 
-    # Search for files and directories if requested
+    # Search for files and directories.
     if config.file or config.directory:
         search_file_and_dir(
             config,
@@ -99,8 +104,29 @@ def process_candidate(item, config, pattern, binary_pattern,
             result_lock
         )
 
-    # Search for content inside files if requested
-    # Avoid empty files
+        # Search for files and directories name inside archive files.
+        if config.archive and p.suffix in ARCHIVE_EXTS[:-3]:
+            if 'accessed' in config.sortby or 'accessed' in config.details:
+                try:
+                    # Just to save accessed time before reading file.
+                    # Depending on file system settings,
+                    # reading a file may change st_atime_ns.
+                    p.accessed  # noqa: B018
+                except OSError:
+                    return
+
+            search_paths_inside_archive(
+                p,
+                config,
+                pattern,
+                metrics,
+                result_queue,
+                result_lock,
+                matches
+            )
+
+    # Search for content inside files.
+    # Avoid empty files.
     if config.content and not p.is_symlink \
         and p.is_file and p_size != 0:
 
@@ -112,6 +138,23 @@ def process_candidate(item, config, pattern, binary_pattern,
                 p.accessed
             except OSError:
                 return
+
+        # Search files content inside archives.
+        if config.archive and p.suffix in ARCHIVE_EXTS:
+            search_archive_content(
+                p,
+                config,
+                pattern,
+                binary_pattern,
+                metrics,
+                result_queue,
+                result_lock,
+                matches
+            )
+
+            # Skip next function to avoid
+            # searching the contents of archive files.
+            return
 
         search_content(
             config,
