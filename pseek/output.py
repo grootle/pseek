@@ -1,3 +1,4 @@
+import sys
 from datetime import datetime
 
 import click
@@ -137,6 +138,31 @@ def create_details(p, details_list: tuple, match_count: int | None = None) -> st
 
 def echo(results: dict, config):
     """Display results with a specific format and color scheme"""
+
+    if not sys.stdin.isatty() and results['content']:
+        counter = 0
+
+        for group in results['content'][0].groups:
+            if any(config.context):
+                if counter != 0:
+                    print('---')
+                else:
+                    counter = 1
+
+            for line in group.lines:
+                if line.number in group.matching_lines:
+                    matches = merge_matches(line.matches)
+
+                output_line = (
+                    build_highlight(line.text, matches)
+                    if line.number in group.matching_lines
+                    else line.text
+                )
+
+                print(output_line)
+
+        return
+
     for match_type, datas in results.items():
         if datas:
             sort_results(config.sortby, config.sort_rev, datas, match_type)
@@ -251,7 +277,8 @@ def echo_stats(config, results, metrics, elapsed_time=None):
         click.echo(INDENT + f'Directories matched: {len(results["directory"]):,}')
 
     if config.content:
-        click.echo(INDENT + f'Files with matched content: {len(results["content"]):,}')
+        content_count = len(results["content"]) if sys.stdin.isatty() else 0
+        click.echo(INDENT + f'Files with matched content: {content_count:,}')
 
         lines_matched = sum(len(group.matching_lines) for file in results["content"] for group in file.groups)
         matches = sum(

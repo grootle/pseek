@@ -1,4 +1,5 @@
 import os
+import sys
 from collections import defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from itertools import islice
@@ -13,6 +14,7 @@ from .search import (
     search_content,
     search_file_and_dir,
     search_paths_inside_archive,
+    search_stdin,
 )
 
 
@@ -99,7 +101,6 @@ def process_candidate(item, config, pattern, binary_pattern,
             matches,
             pattern,
             p,
-            metrics,
             result_queue,
             result_lock
         )
@@ -162,7 +163,6 @@ def process_candidate(item, config, pattern, binary_pattern,
             pattern,
             binary_pattern,
             p,
-            metrics,
             result_queue,
             result_lock
         )
@@ -188,7 +188,7 @@ def process_batch(items, *args):
         process_candidate(item, *args)
 
 
-def seek(config, result_queue=None) -> dict:
+def seek(config, result_queue=None, sys_stdin=None) -> tuple[dict]:
     """Main search function"""
     pattern = parse_query_expression(config)
     # If expression is simple and is a single TermNode, we can use binary pattern
@@ -203,6 +203,21 @@ def seek(config, result_queue=None) -> dict:
     }
     metrics = defaultdict(set)
     result_lock = RLock()
+
+    if (
+        (sys_stdin is not None and not sys_stdin.isatty())
+        or not sys.stdin.isatty()
+    ):
+        search_stdin(
+            config,
+            pattern,
+            matches,
+            binary_pattern,
+            result_queue,
+            result_lock,
+            sys_stdin or sys.stdin,
+        )
+        return matches, metrics
 
     workers = config.threads or (os.cpu_count() or 1)
 

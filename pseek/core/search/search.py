@@ -90,7 +90,7 @@ def search_paths_inside_archive(
 
 
 def search_file_and_dir(config, matches: dict, pattern, p,
-                        metrics, result_queue, result_lock):
+                        result_queue, result_lock):
     """Search files and folders on the system"""
 
     # Filter by requested path type first to avoid unnecessary pattern matching
@@ -128,16 +128,6 @@ def search_file_and_dir(config, matches: dict, pattern, p,
             ),
             result_lock
         )
-
-
-def content_contains(content, binary_pattern) -> bool:
-    """
-    Fast pre-check for presence of query in file.
-    If query isn't present, file can be skipped.
-    """
-    if isinstance(content, mmap.mmap):
-        return content.find(binary_pattern) != -1
-    return binary_pattern in content
 
 
 class ContextCollector:
@@ -239,7 +229,7 @@ def search_archive_content(
                     result_lock
                 )
 
-        if binary_pattern and not content_contains(content, binary_pattern):
+        if binary_pattern and binary_pattern not in content:
             continue
 
         # Try decoding byte data to UTF-8 text. Continue if decoding fails
@@ -308,8 +298,75 @@ def search_archive_content(
             )
 
 
+def process_content_line(
+    raw_line,
+    num,
+    pattern,
+    binary_pattern,
+    config,
+    collector,
+    stdin_mode,
+    p=None,
+    matches=None,
+    result_queue=None,
+    result_lock=None,
+) -> bool:
+    if binary_pattern and binary_pattern not in raw_line:
+        return False
+
+    try:
+        line_decoded = raw_line.decode('utf-8').rstrip('\r\n')
+    except UnicodeDecodeError:
+        # Skip lines that can't be decoded.
+        return False
+
+    if pattern is None:
+        eval_context = None
+        matched = True
+    elif pattern.has_proximity:
+        eval_context = EvalContext(line_decoded)
+        matched = pattern.evaluate_with_context(eval_context)
+    else:
+        eval_context = None
+        matched = pattern.evaluate(line_decoded)
+
+    # Avoid searching through the entire file content
+    # if the paths-only flag is True.
+    if (
+        config.paths_only
+        and not stdin_mode
+        and matched
+        and not (
+            'matches' in config.details
+            or 'matches' in config.sortby
+        )
+    ):
+        add_result(
+            matches,
+            result_queue,
+            'content',
+            ContentResult(path=p),
+            result_lock,
+        )
+        return True
+
+    if not any(config.context) and not matched:
+        return False
+
+    line_instance = Line(num, line_decoded)
+
+    if matched:
+        line_instance.matches = find_matches(
+            pattern,
+            line_decoded,
+            eval_context,
+        )
+
+    collector.process(line_instance, matched)
+
+
 def search_content(config, matches: dict, pattern, binary_pattern,
-                   p, metrics, result_queue, result_lock):
+                   p, result_queue, result_lock):
     """Search within the contents of system files"""
 
     collector = ContextCollector(config.context)
@@ -319,65 +376,30 @@ def search_content(config, matches: dict, pattern, binary_pattern,
             head = mm[:8192]
             if is_binary(head) or (
                 binary_pattern
-                and not content_contains(mm, binary_pattern)
+                and mm.find(binary_pattern) == -1
             ):
                 return
 
             mm.seek(0)  # Move the cursor to the beginning of the file
 
             # Iterate over each line in the file
-            for num, line in enumerate(iter(mm.readline, b''), 1):
-                if binary_pattern and not content_contains(line, binary_pattern):
-                    continue
+            for num, raw_line in enumerate(iter(mm.readline, b''), 1):
+                need_break = process_content_line(
+                    raw_line=raw_line,
+                    num=num,
+                    pattern=pattern,
+                    binary_pattern=binary_pattern,
+                    config=config,
+                    collector=collector,
+                    stdin_mode=False,
+                    p=p,
+                    matches=matches,
+                    result_queue=result_queue,
+                    result_lock=result_lock,
+                )
 
-                try:
-                    line_decoded = line.decode('utf-8').rstrip('\r\n')
-                except UnicodeDecodeError:
-                    # Skip lines that can't be decoded
-                    continue
-
-                if pattern is None:
-                    eval_context = None
-                    matched = True
-                elif pattern.has_proximity:
-                    eval_context = EvalContext(line_decoded)
-                    matched = pattern.evaluate_with_context(eval_context)
-                else:
-                    eval_context = None
-                    matched = pattern.evaluate(line_decoded)
-
-                # Avoid searching through the entire file content
-                # if the paths-only flag is True.
-                if (
-                    config.paths_only
-                    and matched
-                    and not (
-                        'matches' in config.details
-                        or 'matches' in config.sortby
-                    )
-                ):
-                    add_result(
-                        matches,
-                        result_queue,
-                        'content',
-                        ContentResult(path=p),
-                        result_lock,
-                    )
+                if need_break:
                     return
-
-                if not any(config.context) and not matched:
-                    continue
-
-                line_instance = Line(num, line_decoded)
-
-                if matched:
-                    line_instance.matches = find_matches(
-                        pattern,
-                        line_decoded,
-                        eval_context,
-                    )
-
-                collector.process(line_instance, matched)
     except OSError:
         return
 
@@ -392,4 +414,50 @@ def search_content(config, matches: dict, pattern, binary_pattern,
                 groups=groups
             ),
             result_lock
+        )
+
+
+def search_stdin(
+    config,
+    pattern,
+    matches,
+    binary_pattern,
+    result_queue,
+    result_lock,
+    sys_stdin,
+):
+    stream = sys_stdin.buffer
+
+    collector = ContextCollector(config.context)
+
+    # Check the beginning of the stream for binary content.
+    # peek() does not consume the input.
+    if hasattr(stream, 'peek'):
+        head = stream.peek(8192)[:8192]
+
+        if is_binary(head):
+            return
+
+    for num, raw_line in enumerate(stream, 1):
+        process_content_line(
+            raw_line=raw_line,
+            num=num,
+            pattern=pattern,
+            binary_pattern=binary_pattern,
+            config=config,
+            collector=collector,
+            stdin_mode=True,
+        )
+
+    groups = collector.finish()
+    if groups:
+        add_result(
+            matches,
+            result_queue,
+            'content',
+            ContentResult(
+                path='',
+                groups=groups
+            ),
+            result_lock,
         )

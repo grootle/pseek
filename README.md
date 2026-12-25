@@ -8,6 +8,7 @@ Fast and powerful command-line search tool for finding files, directories, and t
 * [Installation](#installation)
 * [Basic Usage](#basic-usage)
 * [Command Options Table](#command-options)
+* [Standard Input](#standard-input-stdin)
 * [Specifying the Root Directory](#specifying-the-root-directory)
 * [Search Types](#search-types)
 * [Query Modes](#query-modes)
@@ -187,6 +188,50 @@ psk --exclude build
 | `--sort` | This option enables sorting of results in ascending order. The possible values for this option are: none, path, size, modified, depth, accessed, matches, natpath. Multiple values can be used simultaneously: --sort depth --sort modified. The results are sorted first by depth, and in the event that the depths are identical, then by modified. Use --sort-rev flag for descending order. For more details about this option and how different values function, see [sorting results section](#sorting-results) |
 | `--sort-rev` | Sets the sort order for the `--sort` option to descending. This option is just a flag. You still need to use `--sort` to specify the sort type |
 | `--details` | Show metadata next to result paths. If used without a value, all metadata fields are displayed. Available fields: size, modified, accessed, depth, matches. This option can be repeated to select multiple fields |
+
+## Standard Input (stdin)
+
+Pseek supports searching data piped from another command or redirected from a file through standard input (`stdin`).
+
+When input is piped or redirected, Pseek automatically switches to stdin mode and searches only the incoming data instead of traversing files and directories.
+
+### Usage
+
+**Using a pipe:**
+
+```bash
+cat application.log | psk ERROR
+```
+
+**Using input redirection:**
+
+```bash
+psk ERROR < application.log
+```
+
+**Combining with other commands:**
+
+```bash
+some_command | psk --regex "error|warning"
+```
+
+**Using Boolean expressions:**
+
+```bash
+cat application.log | psk --expr '"error" and "timeout"'
+```
+
+### Supported Options
+
+Options related to content searching and output formatting remain available, including:
+
+- [Query Modes](#query-modes)
+- [Expression Queries](#expression-queries)
+- [Context](#context)
+- [Statistics](#statistics)
+- [Timeout](#timeout)
+
+> **Note:** Stdin mode is intended for content searching. Options that require filesystem paths or file metadata cannot be used with piped or redirected input.
 
 ## Specifying the Root Directory
 

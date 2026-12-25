@@ -1,20 +1,111 @@
+import io
+import os
+import sys
 import time
 from collections import defaultdict
+from contextlib import contextmanager
 from multiprocessing import Process, Queue
 from queue import Empty
+
+from click import UsageError
 
 from .parallel import seek
 
 
-def search_worker(config, result_queue):
+def duplicate_stdin(stream):
+    """Create a transferable reference to the stdin OS resource."""
+
+    try:
+        fd = stream.fileno()
+    except (AttributeError, OSError, ValueError) as e:
+        raise UsageError(
+            "Cannot use --timeout with stdin: "
+            "the input stream does not expose a file descriptor."
+        ) from e
+
+    if os.name == 'nt':
+        # Windows: duplicate the underlying OS handle.
+        import _winapi
+        import msvcrt
+        from multiprocessing.reduction import DupHandle
+
+        handle = msvcrt.get_osfhandle(fd)
+
+        return (
+            'windows',
+            DupHandle(
+                handle,
+                _winapi.FILE_GENERIC_READ,
+            ),
+        )
+    else:
+        # POSIX: duplicate the file descriptor.
+        from multiprocessing.reduction import DupFd
+
+        return (
+            'posix',
+            DupFd(fd),
+        )
+
+
+@contextmanager
+def open_transferred_stdin(stdin_ref):
+    """Reconstruct a Python stdin stream in the child process."""
+
+    kind, duplicated = stdin_ref
+
+    if kind == 'windows':
+        import msvcrt
+
+        handle = duplicated.detach()
+
+        fd = msvcrt.open_osfhandle(
+            handle,
+            os.O_RDONLY | os.O_BINARY,
+        )
+    elif kind == 'posix':
+        fd = duplicated.detach()
+    else:
+        raise ValueError(f'Unsupported stdin type: {kind}')
+
+    try:
+        binary_stream = os.fdopen(fd, 'rb')
+    except BaseException:
+        os.close(fd)
+        raise
+
+    text_stream = io.TextIOWrapper(
+        binary_stream,
+        encoding='utf-8',
+        newline='',
+    )
+
+    try:
+        yield text_stream
+    finally:
+        text_stream.close()
+
+
+def search_worker(config, result_queue, stdin_ref):
     """Run the search in a separate process so it can be terminated on timeout"""
 
     try:
-        seek(config, result_queue=result_queue)
+        if stdin_ref is None:
+            seek(
+                config,
+                result_queue=result_queue,
+            )
+        else:
+            with open_transferred_stdin(stdin_ref) as sys_stdin:
+                seek(
+                    config,
+                    result_queue=result_queue,
+                    sys_stdin=sys_stdin,
+                )
 
         # Tell the parent process that the search completed successfully.
         result_queue.put(("done", None))
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         # Send the exception to the parent process so it can be raised there.
         result_queue.put(("error", e))
 
@@ -68,9 +159,20 @@ def search_with_timeout(config):
     }
     metrics = defaultdict(set)
 
+    stdin_mode = not sys.stdin.isatty()
+    stdin_ref = (
+        duplicate_stdin(sys.stdin)
+        if stdin_mode
+        else None
+    )
+
     process = Process(
         target=search_worker,
-        args=(config, result_queue),
+        args=(
+            config,
+            result_queue,
+            stdin_ref,
+        ),
     )
 
     start = time.perf_counter()
