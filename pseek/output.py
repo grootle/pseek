@@ -1,5 +1,7 @@
+import os
 import sys
 from datetime import datetime
+from pathlib import Path
 
 import click
 
@@ -120,24 +122,51 @@ def create_details(p, details_list: tuple, match_count: int | None = None) -> st
                 details.update({'Matches': matches})
 
     separator = click.style(' | ', fg='bright_black')
-    output = (
-        '    '
-        + click.style('[', fg='cyan', dim=True)
-        + separator.join(
-            click.style(
-                f'{k}: {v}',
-                fg='cyan',
-                dim=True
-            ) for k, v in details.items()
+    if sys.stdout.isatty():
+        output = (
+            '    '
+            + click.style('[', fg='bright_black')
+            + separator.join(
+                click.style(
+                    f'{k}: {v}',
+                    fg='cyan',
+                    dim=True
+                ) for k, v in details.items()
+            )
+            + click.style(']', fg='bright_black')
         )
-        + click.style(']', fg='cyan', dim=True)
-    )
+    else:
+        output = (
+            '    ['
+            + ';'.join(
+                f'{k.lower()}={v}' for k, v in details.items()
+            )
+            + ']'
+        )
 
     return output
 
 
+def click_style(text: str, fg: str):
+    # If stdout was in the terminal.
+    if sys.stdout.isatty():
+        return click.style(text, fg=fg)
+    return text
+
+
+def format_path(path: str | Path, is_dir: bool = False) -> str:
+    path = os.fspath(path)
+
+    if is_dir:
+        return os.path.join(path, '')
+
+    return path
+
+
 def echo(results: dict, config):
     """Display results with a specific format and color scheme"""
+
+    stdout_mode = sys.stdout.isatty()
 
     if not sys.stdin.isatty() and results['content']:
         counter = 0
@@ -150,14 +179,17 @@ def echo(results: dict, config):
                     counter = 1
 
             for line in group.lines:
-                if line.number in group.matching_lines:
-                    matches = merge_matches(line.matches)
+                if stdout_mode:
+                    if line.number in group.matching_lines:
+                        matches = merge_matches(line.matches)
 
-                output_line = (
-                    build_highlight(line.text, matches)
-                    if line.number in group.matching_lines
-                    else line.text
-                )
+                    output_line = (
+                        build_highlight(line.text, matches)
+                        if line.number in group.matching_lines
+                        else line.text
+                    )
+                else:
+                    output_line = line.text
 
                 print(output_line)
 
@@ -167,53 +199,67 @@ def echo(results: dict, config):
         if datas:
             sort_results(config.sortby, config.sort_rev, datas, match_type)
 
-            RESULT_TITLES = {
-                "file": "Files",
-                "directory": "Directories",
-                "content": "Contents"
-            }
-            click.secho(f'\n{RESULT_TITLES[match_type]}\n────────────────', fg='yellow')
+            if stdout_mode:
+                RESULT_TITLES = {
+                    "file": "Files",
+                    "directory": "Directories",
+                    "content": "Contents"
+                }
+                click.secho(f'\n{RESULT_TITLES[match_type]}\n────────────────', fg='yellow')
 
+            printed = results['file'] or results['directory']
             for data in datas:
                 if match_type == 'content':  # Print a content-search result and its matching lines
+                    if printed:
+                        if data.groups:
+                            if stdout_mode:
+                                # Print a blank line to separate results.
+                                print()
+                            elif any(config.context):
+                                print('---')
+                    else:
+                        printed = True
+
                     # Print file path
                     if data.virtual_path:
-                        separator = click.style("::", fg="yellow")
-                        print(
-                            separator.join(
-                                [
-                                    click.style(data.path, fg="cyan"),
-                                    *(
-                                        click.style(path, fg="cyan")
-                                        for path in data.virtual_path[:-1]
-                                    ),
-                                    click.style(data.virtual_path[-1].string, fg="cyan")
-                                ]
-                            ) + create_details(
-                                    data.virtual_path[-1],
-                                    config.details,
-                                    sum(
-                                        len(line.matches)
-                                        for group in data.groups
-                                        for line in group.lines
-                                    )
-                                )
+                        separator = click_style("::", fg="yellow")
+                        file_name = separator.join(
+                            [
+                                click_style(data.path, fg="cyan"),
+                                *(
+                                    click_style(path, fg="cyan")
+                                    for path in data.virtual_path[:-1]
+                                ),
+                                click_style(data.virtual_path[-1].string, fg="cyan")
+                            ]
+                        )
+                        file_details = create_details(
+                            data.virtual_path[-1],
+                            config.details,
+                            sum(
+                                len(line.matches)
+                                for group in data.groups
+                                for line in group.lines
+                            )
                         )
                     else:
-                        print(
-                            click.style(data.path.string, fg="cyan") + \
-                                create_details(
-                                    data.path,
-                                    config.details,
-                                    sum(
-                                        len(line.matches)
-                                        for group in data.groups
-                                        for line in group.lines
-                                    )
-                                )
+                        file_name = click_style(data.path.string, fg="cyan")
+                        file_details = create_details(
+                            data.path,
+                            config.details,
+                            sum(
+                                len(line.matches)
+                                for group in data.groups
+                                for line in group.lines
+                            ),
                         )
 
+                    if stdout_mode:
+                        print(file_name + file_details)
+
                     if config.paths_only:
+                        if not stdout_mode:
+                            click.echo(file_name + ':' + file_details)
                         continue
 
                     counter = 0
@@ -225,51 +271,106 @@ def echo(results: dict, config):
                                 counter = 1
 
                         for line in group.lines:
-                            if line.number in group.matching_lines:
-                                matches = merge_matches(line.matches)
+                            is_match = line.number in group.matching_lines
+                            line_separator = ':' if is_match else '-'
 
-                            prefix = click.style(
-                                f'{line.number}' + (':' if line.number in group.matching_lines else '-'),
-                                fg='magenta'
-                            )
-                            output_line = prefix + (build_highlight(line.text, matches) \
-                                if line.number in group.matching_lines \
-                                else line.text)
+                            if stdout_mode:
+                                prefix = click.style(
+                                    f'{line.number}{line_separator}',
+                                    fg='magenta'
+                                )
+
+                                output_text = (
+                                    build_highlight(line.text, merge_matches(line.matches))
+                                    if is_match
+                                    else line.text
+                                )
+
+                                output_line = prefix + output_text
+                            else:
+                                output_line = (
+                                    f'{file_name}{line_separator}'
+                                    f'{line.number}{line_separator}'
+                                    f'{line.text}'
+                                    f'{file_details}'
+                                )
 
                             print(output_line)
-
-                    # Print a blank line to separate results
-                    if data.groups:
-                        print()
                 else:  # Print a file or directory match, including archive paths
-                    matches = merge_matches(data.matches)
+                    is_dir = match_type == 'directory'
+
+                    if stdout_mode:
+                        matches = merge_matches(data.matches)
 
                     if data.virtual_path:  # Render archive results
-                        separator = click.style("::", fg="yellow")
-                        virtual_file_name = build_highlight(
-                            data.virtual_path[-1].string,
-                            matches
-                        )
+                        separator = click_style("::", fg="yellow")
+
+                        if stdout_mode:
+                            virtual_file_name = build_highlight(
+                                format_path(
+                                    data.virtual_path[-1].path,
+                                    is_dir,
+                                ),
+                                matches
+                            )
+
+                            output_path = separator.join(
+                                [
+                                    data.path,
+                                    *data.virtual_path[0:-1],
+                                    virtual_file_name,
+                                ]
+                            )
+                        else:
+                            output_path = separator.join(
+                                [
+                                    data.path,
+                                    *data.virtual_path[0:-1],
+                                    format_path(
+                                        data.virtual_path[-1].path,
+                                        is_dir,
+                                    ),
+                                ]
+                            )
 
                         print(
-                            separator.join(
-                                [data.path, *data.virtual_path[0:-1], virtual_file_name]
-                            ) + create_details(data.virtual_path[-1], config.details)
+                            output_path
+                            + create_details(
+                                data.virtual_path[-1],
+                                config.details,
+                            )
                         )
                     else:
+                        if stdout_mode:
+                            output_path = build_highlight(
+                                format_path(data.path.path, is_dir),
+                                matches,
+                            )
+                        else:
+                            output_path = format_path(data.path.path, is_dir)
+
                         print(
-                            build_highlight(data.path.string, matches) + \
-                                create_details(data.path, config.details),
+                            output_path
+                            + create_details(
+                                data.path,
+                                config.details,
+                            )
                         )
 
 
 def echo_stats(config, results, metrics, elapsed_time=None):
     """Render stats in a specific format and color scheme for display in the terminal"""
 
-    INDENT = '  '
-    click.secho('\nStatistics\n────────────────', fg='yellow')
+    stdout_mode = sys.stdout.isatty()
 
-    click.secho('Results', fg="cyan")
+    INDENT = '  ' if stdout_mode else ''
+    if stdout_mode:
+        click.secho('\nStatistics\n────────────────', fg='yellow')
+        click.secho('Results', fg="cyan")
+    else:
+        # Just to print a blank line for separation.
+        print()
+
     if config.file:
         click.echo(INDENT + f'Files matched: {len(results["file"]):,}')
 
@@ -292,11 +393,18 @@ def echo_stats(config, results, metrics, elapsed_time=None):
         if matches:
             click.echo(INDENT + f"Matches: {matches:,}")
 
-    click.secho('\nSearch', fg="cyan")
+    if stdout_mode:
+        click.secho('\nSearch', fg="cyan")
+
     if config.file or config.content:
         click.echo(INDENT + f"Files scanned: {len(metrics['files_scanned']):,}")
     if config.archive:
         click.echo(INDENT + f"Archives scanned: {len(metrics['archives_scanned']):,}")
     click.echo(INDENT + f"Directories scanned: {len(metrics['directories_scanned']):,}")
 
-    click.echo(click.style("\nSearch time: ", fg='magenta') + f'{elapsed_time:.6f}s')
+    search_time = (
+        click.style("\nSearch time: ", fg='magenta')
+        if stdout_mode
+        else 'Search time: '
+    )
+    click.echo(search_time + f'{elapsed_time:.6f}s')

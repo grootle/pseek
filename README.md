@@ -9,6 +9,7 @@ Fast and powerful command-line search tool for finding files, directories, and t
 * [Basic Usage](#basic-usage)
 * [Command Options Table](#command-options)
 * [Standard Input](#standard-input-stdin)
+* [Piped and Redirected Output](#piped-and-redirected-output)
 * [Specifying the Root Directory](#specifying-the-root-directory)
 * [Search Types](#search-types)
 * [Query Modes](#query-modes)
@@ -232,6 +233,107 @@ Options related to content searching and output formatting remain available, inc
 - [Timeout](#timeout)
 
 > **Note:** Stdin mode is intended for content searching. Options that require filesystem paths or file metadata cannot be used with piped or redirected input.
+
+## Piped and Redirected Output
+
+When Pseek's standard output (`stdout`) is redirected or piped to another command, it automatically switches to a simplified, plain-text output format designed for command-line pipelines.
+
+Unlike terminal output, this mode does not display section headings, decorative separators, or ANSI colors.
+
+### Result Formats
+
+Pseek supports three types of search results:
+
+**File matches**
+
+Matching file paths are printed as-is:
+
+```text
+src/main.py
+src/utils.py
+```
+
+**Directory matches**
+
+Matching directory paths include a trailing path separator (`/` on Unix-like systems and `\` on Windows):
+
+```text
+src/search/
+tests/integration/
+```
+
+**Content matches**
+
+Content results follow the familiar `file_path:line_number:line_content` format:
+
+```text
+src/main.py:12:ERROR: Connection failed
+src/utils.py:42:ERROR: Invalid expression
+```
+
+When context lines are displayed, matching lines use `:`, while surrounding context lines use `-`:
+
+```text
+src/main.py-11-Previous line
+src/main.py:12:ERROR: Connection failed
+src/main.py-13-Next line
+```
+
+Separate context groups are delimited by `---`, just as in terminal output.
+
+### Using --paths-only
+
+When `--paths-only` is enabled for content searches, matching paths are printed with a trailing colon (`:`):
+
+```text
+src/main.py:
+logs/application.log:
+```
+
+This suffix distinguishes content matches from file-name matches, which are printed without it.
+
+### Details
+
+The `--details` option is also supported in piped and redirected output.
+
+Metadata is appended to the end of each result line, separated from the main output by four spaces. Unlike terminal output, fields use `key=value` notation and semicolons (`;`) as separators instead of vertical bars (`|`). All fields remain enclosed in square brackets.
+
+For example:
+
+```text
+src/main.py    [size=12 KiB;modified=2026-12-20;depth=2]
+src/main.py:12:ERROR: Connection failed    [size=12 KiB;matches=3]
+```
+
+### Statistics
+
+When `--stats` is enabled, statistics are appended at the end of the output, separated from the search results by a blank line.
+
+### Examples
+
+Pipe search results into another command:
+
+```bash
+psk --content ERROR ./logs | rg connection
+```
+
+Search file names and content, then sort the output:
+
+```bash
+psk ERROR ./project --file --content | sort
+```
+
+Include metadata and statistics:
+
+```bash
+pseek ERROR ./project --details size --details modified --stats | less
+```
+
+Redirect results to a file:
+
+```bash
+pseek ERROR ./project --details all > results.txt
+```
 
 ## Specifying the Root Directory
 

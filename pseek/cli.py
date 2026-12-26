@@ -1,5 +1,6 @@
 import platform
 import shutil
+import sys
 import time
 from pathlib import Path
 
@@ -49,7 +50,8 @@ def check_rar_backend(archive_enabled: bool, tool_path: str | None, backend: str
                 "To enable RAR support, please install one of them. For example:\n"
                 f"  - {install_tip}\n"
                 "If it is installed or in the system PATH and you still have problems, use this option: '--rar-backend'\n",
-                fg='yellow'
+                fg='yellow',
+                err=not sys.stdout.isatty(),
             )
         elif BACKEND_PATH.exists():
             with open(BACKEND_PATH, 'r') as f:
@@ -250,17 +252,25 @@ def search(**kwargs):
 
     check_rar_backend(config.archive, config.rar_backend, config.query)
 
+    stdout_mode = not sys.stdout.isatty()
+
+    # Use UTF-8 for pipeline output.
+    if stdout_mode and hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8')
+
     if not config.expr and config.fuzzy and not config.line:
         if not config.word:
             click.secho(
                 "Warning: To improve performance, highlighting of matches is disabled.",
-                fg="yellow"
+                fg="yellow",
+                err=stdout_mode,
             )
         elif config.word and " " in config.query:
             click.secho(
                 'Warning: When using "--fuzzy" and "--word", it is better to have the query be a word and '
                 'not a phrase, as this will cause errors in the results.',
-                fg="yellow"
+                fg="yellow",
+                err=stdout_mode,
             )
 
     if config.timeout:
@@ -273,6 +283,7 @@ def search(**kwargs):
             click.secho(
                 f"\nTimeout! Search exceeded {config.timeout} seconds.",
                 fg="red",
+                err=stdout_mode,
             )
 
         if config.stats:
@@ -288,4 +299,7 @@ def search(**kwargs):
 
 
 if __name__ == "__main__":
-    search()
+    try:
+        search()
+    except BrokenPipeError:
+        raise SystemExit(0)
